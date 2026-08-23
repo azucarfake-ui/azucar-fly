@@ -1,0 +1,506 @@
+--[[
+    CONTADOR AZÚCAR FL - DELUXE + FLY
+    Movible, cerrable, con lluvia, efecto flotante y vuelo completo
+    Controles de vuelo:
+      W/A/S/D  -> moverse       Espacio -> subir
+      Shift    -> bajar         E       -> turbo
+      F        -> activar/desactivar fly
+]]
+
+local Players            = game:GetService("Players")
+local UserInputService   = game:GetService("UserInputService")
+local TweenService       = game:GetService("TweenService")
+local RunService         = game:GetService("RunService")
+
+local player    = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local old = playerGui:FindFirstChild("AzucarFL")
+if old then old:Destroy() end
+
+------------------------------------------------------------
+local COLOR_BG = Color3.fromRGB(20, 20, 25)
+local COLOR_TEXT = Color3.fromRGB(30, 30, 35)
+local COLOR_BORDER = Color3.fromRGB(80, 80, 90)
+local COLOR_ON = Color3.fromRGB(60, 140, 80)
+local COLOR_OFF = Color3.fromRGB(90, 90, 100)
+
+local BG_IMAGE = "rbxassetid://109470605984573"
+
+-- Declaración adelantada (el botón de cerrar la usa antes de su definición)
+local flying = false
+local stopFly
+
+------------------------------------------------------------
+-- CONFIG DE VUELO
+------------------------------------------------------------
+local FLY_SPEED_DEFAULT = 50      -- velocidad inicial
+local FLY_SPEED_MIN     = 10      -- mínimo ajustable
+local FLY_SPEED_MAX     = 300     -- máximo ajustable
+local FLY_SPEED_STEP    = 10      -- cuánto suma/resta por click
+local TURBO_MULT        = 2       -- multiplicador con E presionado
+local FLY_TOGGLE_KEY    = Enum.KeyCode.F
+
+------------------------------------------------------------
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "AzucarFL"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.DisplayOrder = 100
+ScreenGui.Parent = playerGui
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Size = UDim2.fromOffset(160, 62)
+MainFrame.Position = UDim2.new(0, 20, 0.4, 0)
+MainFrame.BackgroundColor3 = COLOR_BG
+MainFrame.BorderSizePixel = 0
+MainFrame.Parent = ScreenGui
+
+local Corner = Instance.new("UICorner")
+Corner.CornerRadius = UDim.new(0, 10)
+Corner.Parent = MainFrame
+
+local Stroke = Instance.new("UIStroke")
+Stroke.Color = COLOR_BORDER
+Stroke.Thickness = 1.5
+Stroke.Parent = MainFrame
+
+------------------------------------------------------------
+-- FONDO DE IMAGEN (pequeño, detrás de todo)
+------------------------------------------------------------
+local BgImage = Instance.new("ImageLabel")
+BgImage.Name = "BgImage"
+BgImage.Size = UDim2.new(1, 0, 1, 0)
+BgImage.BackgroundTransparency = 1
+BgImage.Image = BG_IMAGE
+BgImage.ScaleType = Enum.ScaleType.Crop
+BgImage.ImageTransparency = 0.7
+BgImage.ZIndex = 1
+BgImage.Parent = MainFrame
+
+------------------------------------------------------------
+-- CONTENEDOR DE LLUVIA (detrás del contenido, pero encima de la imagen)
+------------------------------------------------------------
+local RainContainer = Instance.new("Frame")
+RainContainer.Name = "RainContainer"
+RainContainer.Size = UDim2.new(1, 0, 1, 0)
+RainContainer.BackgroundTransparency = 1
+RainContainer.ZIndex = 2
+RainContainer.ClipsDescendants = true
+RainContainer.Parent = MainFrame
+
+------------------------------------------------------------
+-- HEADER DRAGGABLE
+------------------------------------------------------------
+local Header = Instance.new("Frame")
+Header.Name = "Header"
+Header.Size = UDim2.new(1, 0, 0, 25)
+Header.BackgroundTransparency = 1
+Header.ZIndex = 10
+Header.Parent = MainFrame
+
+-- TÍTULO FLOTANTE
+local Title = Instance.new("TextLabel")
+Title.Text = "AZÚCAR FL"
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 11
+Title.TextColor3 = Color3.fromRGB(200, 200, 200)
+Title.BackgroundTransparency = 1
+Title.Size = UDim2.new(0.5, 0, 1, 0)
+Title.Position = UDim2.fromOffset(8, 0)
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.TextYAlignment = Enum.TextYAlignment.Center
+Title.ZIndex = 10
+Title.Parent = Header
+
+-- Animación de flotación en el título
+task.spawn(function()
+    while Title and Title.Parent do
+        TweenService:Create(Title, TweenInfo.new(2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
+            Position = UDim2.fromOffset(8, -2)
+        }):Play()
+        task.wait(2)
+        TweenService:Create(Title, TweenInfo.new(2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
+            Position = UDim2.fromOffset(8, 0)
+        }):Play()
+        task.wait(2)
+    end
+end)
+
+-- BOTÓN FLY EN HEADER
+local FlyBtn = Instance.new("TextButton")
+FlyBtn.Text = "FLY: OFF"
+FlyBtn.Font = Enum.Font.GothamBold
+FlyBtn.TextSize = 9
+FlyBtn.TextColor3 = COLOR_TEXT
+FlyBtn.BackgroundColor3 = COLOR_OFF
+FlyBtn.BorderSizePixel = 0
+FlyBtn.Size = UDim2.fromOffset(42, 15)
+FlyBtn.Position = UDim2.new(1, -64, 0.5, -7)
+FlyBtn.AutoButtonColor = false
+FlyBtn.ZIndex = 10
+FlyBtn.Parent = Header
+
+local flyBtnCorner = Instance.new("UICorner")
+flyBtnCorner.CornerRadius = UDim.new(0, 4)
+flyBtnCorner.Parent = FlyBtn
+
+local flyBtnStroke = Instance.new("UIStroke")
+flyBtnStroke.Color = COLOR_BORDER
+flyBtnStroke.Thickness = 1
+flyBtnStroke.Parent = FlyBtn
+
+-- BOTÓN CERRAR (X)
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Text = "✕"
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 12
+CloseBtn.TextColor3 = COLOR_TEXT
+CloseBtn.BackgroundTransparency = 1
+CloseBtn.Size = UDim2.fromOffset(18, 18)
+CloseBtn.Position = UDim2.new(1, -18, 0.5, -9)
+CloseBtn.AutoButtonColor = false
+CloseBtn.ZIndex = 10
+CloseBtn.Parent = Header
+
+CloseBtn.MouseEnter:Connect(function()
+    TweenService:Create(CloseBtn, TweenInfo.new(0.1), {
+        TextColor3 = Color3.fromRGB(200, 50, 50)
+    }):Play()
+end)
+
+CloseBtn.MouseLeave:Connect(function()
+    TweenService:Create(CloseBtn, TweenInfo.new(0.1), {
+        TextColor3 = COLOR_TEXT
+    }):Play()
+end)
+
+CloseBtn.MouseButton1Click:Connect(function()
+    if flying then stopFly() end
+    ScreenGui:Destroy()
+end)
+
+------------------------------------------------------------
+-- PANEL DE VUELO (velocidad ajustable con los mismos botones)
+------------------------------------------------------------
+local SpeedFrame = Instance.new("Frame")
+SpeedFrame.BackgroundTransparency = 1
+SpeedFrame.Size = UDim2.new(1, 0, 0, 30)
+SpeedFrame.Position = UDim2.new(0, 0, 1, -32)
+SpeedFrame.ZIndex = 5
+SpeedFrame.Parent = MainFrame
+
+local SpeedLabel = Instance.new("TextLabel")
+SpeedLabel.Text = "VEL: " .. FLY_SPEED_DEFAULT
+SpeedLabel.Font = Enum.Font.GothamBold
+SpeedLabel.TextSize = 11
+SpeedLabel.TextColor3 = Color3.fromRGB(160, 160, 170)
+SpeedLabel.BackgroundTransparency = 1
+SpeedLabel.Size = UDim2.new(1, 0, 1, 0)
+SpeedLabel.ZIndex = 5
+SpeedLabel.Parent = SpeedFrame
+
+-- Botones de velocidad
+local SpeedMinus = Instance.new("TextButton")
+SpeedMinus.Text = "−"
+SpeedMinus.Font = Enum.Font.GothamBold
+SpeedMinus.TextSize = 11
+SpeedMinus.TextColor3 = COLOR_TEXT
+SpeedMinus.BackgroundColor3 = COLOR_BG
+SpeedMinus.BorderSizePixel = 0
+SpeedMinus.Size = UDim2.fromOffset(20, 20)
+SpeedMinus.Position = UDim2.new(0, 6, 0.5, -10)
+SpeedMinus.AutoButtonColor = false
+SpeedMinus.ZIndex = 5
+SpeedMinus.Parent = SpeedFrame
+Instance.new("UICorner", SpeedMinus).CornerRadius = UDim.new(0, 5)
+
+local SpeedPlus = Instance.new("TextButton")
+SpeedPlus.Text = "+"
+SpeedPlus.Font = Enum.Font.GothamBold
+SpeedPlus.TextSize = 11
+SpeedPlus.TextColor3 = COLOR_TEXT
+SpeedPlus.BackgroundColor3 = COLOR_BG
+SpeedPlus.BorderSizePixel = 0
+SpeedPlus.Size = UDim2.fromOffset(20, 20)
+SpeedPlus.Position = UDim2.new(1, -26, 0.5, -10)
+SpeedPlus.AutoButtonColor = false
+SpeedPlus.ZIndex = 5
+SpeedPlus.Parent = SpeedFrame
+Instance.new("UICorner", SpeedPlus).CornerRadius = UDim.new(0, 5)
+
+local flySpeed = FLY_SPEED_DEFAULT
+
+local function updateSpeedLabel()
+    SpeedLabel.Text = "VEL: " .. flySpeed
+end
+
+SpeedMinus.MouseButton1Click:Connect(function()
+    flySpeed = math.max(flySpeed - FLY_SPEED_STEP, FLY_SPEED_MIN)
+    updateSpeedLabel()
+end)
+
+SpeedPlus.MouseButton1Click:Connect(function()
+    flySpeed = math.min(flySpeed + FLY_SPEED_STEP, FLY_SPEED_MAX)
+    updateSpeedLabel()
+end)
+
+------------------------------------------------------------
+-- LÓGICA DE FLY (CFRAME FLY: no usa BodyVelocity/BodyGyro,
+-- así Blox Fruits no puede borrarlos con habilidades ni V4)
+------------------------------------------------------------
+local flyCon = nil
+local flyZeroCon = nil
+local keys = {}
+local currentVel = Vector3.zero
+local hoverCF = nil -- posición "oficial" del fly (la gravedad no la toca)
+
+stopFly = function()
+    flying = false
+    if flyCon then flyCon:Disconnect() flyCon = nil end
+    if flyZeroCon then flyZeroCon:Disconnect() flyZeroCon = nil end
+    currentVel = Vector3.zero
+    hoverCF = nil
+    -- La física del juego vuelve a la normalidad sola (gravedad, etc.)
+    FlyBtn.Text = "FLY: OFF"
+    FlyBtn.BackgroundColor3 = COLOR_OFF
+    SpeedLabel.TextColor3 = Color3.fromRGB(160, 160, 170)
+end
+
+local function startFly()
+    flying = true
+    currentVel = Vector3.zero
+
+    FlyBtn.Text = "FLY: ON"
+    FlyBtn.BackgroundColor3 = COLOR_ON
+    SpeedLabel.TextColor3 = Color3.fromRGB(120, 220, 150)
+
+    flyCon = RunService.Heartbeat:Connect(function(dt)
+        local char = player.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not (root and hum) or hum.Health <= 0 then
+            stopFly()
+            return
+        end
+
+        -- Mantener el estado de caída libre para que el humanoide
+        -- no pelee contra el movimiento (sin temblor ni aterrizajes)
+        local state = hum:GetState()
+        if state ~= Enum.HumanoidStateType.Freefall
+        and state ~= Enum.HumanoidStateType.Physics then
+            hum:ChangeState(Enum.HumanoidStateType.Freefall)
+        end
+
+        -- Sincronizar: si el juego movió al personaje (habilidad, V4),
+        -- retomar desde donde quedó; si no, seguir desde la posición del fly
+        if hoverCF and (root.Position - hoverCF.Position).Magnitude < 5 then
+            root.CFrame = hoverCF
+        elseif hoverCF and (root.Position - hoverCF.Position).Magnitude >= 5 then
+            -- Un teletransporte de habilidad: adoptar la nueva posición
+            hoverCF = root.CFrame
+        end
+
+        local cam = workspace.CurrentCamera.CFrame
+
+        -- Dirección de movimiento relativa a la cámara
+        local dir = Vector3.zero
+        if keys.W then dir += cam.LookVector end
+        if keys.S then dir -= cam.LookVector end
+        if keys.D then dir += cam.RightVector end
+        if keys.A then dir -= cam.RightVector end
+        if keys.Space then dir += Vector3.yAxis end
+        if keys.Shift then dir -= Vector3.yAxis end
+
+        local speed = keys.E and flySpeed * TURBO_MULT or flySpeed
+        local target = dir.Magnitude > 0 and dir.Unit * speed or Vector3.zero
+
+        -- Aceleración/frenado suave (cero temblor)
+        currentVel = currentVel:Lerp(target, math.min(dt * 8, 1))
+
+        -- Movimiento directo por CFrame: el juego no puede cancelarlo
+        -- porque no hay ningún objeto de física que borrar
+        local look = root.CFrame.LookVector
+        local flat = Vector3.new(look.X, 0, look.Z)
+        local faceCF = flat.Magnitude > 0.01
+            and CFrame.lookAt(Vector3.zero, flat.Unit)
+            or root.CFrame.Rotation
+        hoverCF = CFrame.new(root.Position + currentVel * dt) * faceCF
+        root.CFrame = hoverCF
+
+        -- Anular TODA la velocidad física: ni gravedad ni empujes
+        -- del juego pueden arrastrar al personaje mientras vuela
+        root.AssemblyLinearVelocity = Vector3.zero
+    end)
+
+    -- Defender la posición ANTES del paso de física: la gravedad
+    -- acelera al personaje dentro del paso y eso genera la caída
+    -- lenta. Restaurando el CFrame del fly antes de la física y
+    -- limpiando la velocidad completa, la caída queda en cero absoluto.
+    flyZeroCon = RunService.PreSimulation:Connect(function()
+        if not hoverCF then return end
+        local char = player.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+        root.CFrame = hoverCF
+        root.AssemblyLinearVelocity = Vector3.zero
+    end)
+end
+
+local function toggleFly()
+    if flying then stopFly() else startFly() end
+end
+
+FlyBtn.MouseButton1Click:Connect(toggleFly)
+
+-- Teclado: registrar teclas presionadas + toggle con F
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.KeyCode == FLY_TOGGLE_KEY then
+        toggleFly()
+        return
+    end
+    local name = input.KeyCode.Name
+    if name ~= "Unknown" then keys[name] = true end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    keys[input.KeyCode.Name] = false
+end)
+
+-- Al reaparecer el personaje, apagar el fly para evitar errores
+player.CharacterAdded:Connect(function()
+    if flying then stopFly() end
+end)
+
+------------------------------------------------------------
+-- LLUVIA CON CHOQUE
+------------------------------------------------------------
+local rainDrops = {}
+local RAIN_COUNT = 12
+local RAIN_COLOR = Color3.fromRGB(60, 80, 120)
+local SPLASH_COLOR = Color3.fromRGB(80, 110, 150)
+
+local function spawnSplash(x, y)
+    -- Anillo que se expande
+    local Ring = Instance.new("Frame")
+    Ring.AnchorPoint = Vector2.new(0.5, 0.5)
+    Ring.Position = UDim2.fromOffset(x, y)
+    Ring.Size = UDim2.fromOffset(2, 2)
+    Ring.BackgroundTransparency = 1
+    Ring.ZIndex = 3
+    Ring.Parent = RainContainer
+
+    local ringStroke = Instance.new("UIStroke")
+    ringStroke.Color = SPLASH_COLOR
+    ringStroke.Thickness = 1.5
+    ringStroke.Transparency = 0.3
+    ringStroke.Parent = Ring
+
+    local ringTween = TweenService:Create(Ring, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+        Size = UDim2.fromOffset(20, 8),
+    })
+    local strokeTween = TweenService:Create(ringStroke, TweenInfo.new(0.35), { Transparency = 1 })
+    ringTween:Play()
+    strokeTween:Play()
+    strokeTween.Completed:Connect(function() if Ring then Ring:Destroy() end end)
+
+    -- Gotitas que saltan
+    for i = 1, 2 do
+        local Droplet = Instance.new("Frame")
+        Droplet.AnchorPoint = Vector2.new(0.5, 0.5)
+        Droplet.Size = UDim2.fromOffset(2, 2)
+        Droplet.Position = UDim2.fromOffset(x, y)
+        Droplet.BackgroundColor3 = SPLASH_COLOR
+        Droplet.BackgroundTransparency = 0.2
+        Droplet.BorderSizePixel = 0
+        Droplet.ZIndex = 3
+        Droplet.Parent = RainContainer
+
+        local dirX = (i - 1.5) * math.random(6, 10)
+        local peakY = y - math.random(6, 10)
+
+        local upTween = TweenService:Create(Droplet, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+            Position = UDim2.fromOffset(x + dirX * 0.5, peakY),
+        })
+        upTween:Play()
+        upTween.Completed:Connect(function()
+            local downTween = TweenService:Create(Droplet, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+                Position = UDim2.fromOffset(x + dirX, y + 2),
+                BackgroundTransparency = 1,
+            })
+            downTween:Play()
+            downTween.Completed:Connect(function() if Droplet then Droplet:Destroy() end end)
+        end)
+    end
+end
+
+local function createRainDrop()
+    local Drop = Instance.new("Frame")
+    Drop.Size = UDim2.fromOffset(1, math.random(6, 10))
+    Drop.BackgroundColor3 = RAIN_COLOR
+    Drop.BackgroundTransparency = 0.4
+    Drop.BorderSizePixel = 0
+    Drop.ZIndex = 2
+    Drop.Parent = RainContainer
+
+    return {
+        instance = Drop,
+        speed = math.random(180, 300),
+    }
+end
+
+local rainConnection
+local function startRain()
+    if rainConnection then return end
+    rainDrops = {}
+    local width = math.max(RainContainer.AbsoluteSize.X, 1)
+    for _ = 1, RAIN_COUNT do
+        local drop = createRainDrop()
+        drop.instance.Position = UDim2.fromOffset(math.random(0, width), math.random(-150, 0))
+        table.insert(rainDrops, drop)
+    end
+
+    rainConnection = RunService.Heartbeat:Connect(function(dt)
+        local bottom = RainContainer.AbsoluteSize.Y
+        local w = math.max(RainContainer.AbsoluteSize.X, 1)
+        for _, drop in ipairs(rainDrops) do
+            local pos = drop.instance.Position
+            local newY = pos.Y.Offset + drop.speed * dt
+            if newY >= bottom then
+                spawnSplash(pos.X.Offset, bottom - 1)
+                newY = math.random(-150, -10)
+                drop.instance.Position = UDim2.fromOffset(math.random(0, w), newY)
+            else
+                drop.instance.Position = UDim2.fromOffset(pos.X.Offset, newY)
+            end
+        end
+    end)
+end
+
+startRain()
+
+------------------------------------------------------------
+-- DRAG
+------------------------------------------------------------
+local dragging = false
+local dragStart, startPos
+
+Header.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = true
+        dragStart = input.Position
+        startPos = MainFrame.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragging = false end
+        end)
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+        local delta = input.Position - dragStart
+        MainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
+end)
